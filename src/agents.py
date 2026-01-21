@@ -8,12 +8,11 @@ from src.config import OPENAI_API_KEY, OPENAI_MODEL
 from src.schemas import ScreeningOutput, QuestionsOutput, AnswerEvaluationOutput, LearningPlan
 from src.rag import retrieve_jd_context, retrieve_resume_context
 
-
 # Single LLM client shared by all agents
 llm = ChatOpenAI(
     api_key=OPENAI_API_KEY,
     model=OPENAI_MODEL,
-    temperature=0,
+    temperature=0.6,
 )
 
 # -----------------------------
@@ -68,7 +67,6 @@ def resume_screening_agent(jd_query: str, candidate_ids: List[str]) -> Screening
     ##Return final screening result
     return ScreeningOutput(ranked_candidates=all_matches_sorted)
 
-
 # -----------------------------
 # Agent 2: Interview Question Agent
 # -----------------------------
@@ -84,6 +82,9 @@ def interview_question_agent(candidate_id: str, jd_query: str, num_questions: in
     prompt = ChatPromptTemplate.from_messages([
         ("system",
          "You are an interviewer designing an interview for this role. "
+        "Generate DIFFERENT interview questions on each run. "
+        "Vary the wording, difficulty, and angle of questions. "
+        "Avoid repeating the same questions across runs."
          "Create practical questions and include what a good answer should contain."
          "Return structured output only."),
         ("user",
@@ -102,7 +103,6 @@ def interview_question_agent(candidate_id: str, jd_query: str, num_questions: in
             num_questions=num_questions,
         )
     )
-
 
 # -----------------------------
 # Agent 3: Answer Evaluation Agent
@@ -123,13 +123,13 @@ def answer_evaluation_agent(
     jd_context = retrieve_jd_context(jd_query, k=6)
 
     q_bundle = []
-    for q in questions_output.questions:
+    for idx, q in enumerate(questions_output.questions):
         q_bundle.append({
-            "question": q.question,
-            "skill_tested": q.skill_tested,
-            "expected_answer_outline": q.expected_answer_outline,
-            "answer": answers.get(q.question, ""),
-        })
+        "question": q.question,
+        "skill_tested": q.skill_tested,
+        "expected_answer_outline": q.expected_answer_outline,
+        "answer": answers.get(idx, ""),
+    })
 
     prompt = ChatPromptTemplate.from_messages([
         ("system",
@@ -156,7 +156,6 @@ def answer_evaluation_agent(
             q_bundle=q_bundle,
         )
     )
-
 
 # -----------------------------
 # Agent 4: Learning Plan Agent
@@ -203,3 +202,4 @@ def learning_plan_agent(
             weak_points=weak_points,
         )
     )
+

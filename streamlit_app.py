@@ -1,12 +1,16 @@
-import truststore  
+import truststore
 truststore.inject_into_ssl()
+
 import os
 import json
 import streamlit as st
 
-
 from src.ingest import ingest_all
 from src.graph import build_recruitment_graph
+
+# ===============================
+# App Configuration
+# ===============================
 
 APP_TITLE = "Recruitment Multi-Agent System (LangChain + LangGraph + RAG + Chroma)"
 
@@ -14,12 +18,12 @@ DATA_DIR = "./data"
 JD_PATH = os.path.join(DATA_DIR, "jd.txt")
 RESUMES_DIR = os.path.join(DATA_DIR, "resumes")
 
-# =========================================================
-# directory where streamlit_app.py is located
-# =========================================================
 APP_ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 FINAL_OUTPUT_PATH = os.path.join(APP_ROOT_DIR, "final_output.json")
 
+# ===============================
+# Helper Functions
+# ===============================
 
 def ensure_data_folders():
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -87,17 +91,10 @@ def render_learning_plan(plan):
 
     st.write("### Weekly Plan")
 
-    for index, weekly_plan in enumerate(plan.plan_by_week, start=1):
-        if isinstance(weekly_plan, dict):
-            week_number = weekly_plan.get("week", index)
-            goals = weekly_plan.get("goals", [])
-        else:
-            week_number = getattr(weekly_plan, "week", index)
-            goals = getattr(weekly_plan, "goals", [])
-
-        st.markdown(f"**Week {week_number}**")
+    for weekly_plan in plan.plan_by_week:
+        st.markdown(f"**Week {weekly_plan.week}**")
         st.markdown("**Goals:**")
-        for goal in goals:
+        for goal in weekly_plan.goals:
             st.write(f"- {goal}")
         st.divider()
 
@@ -109,7 +106,10 @@ def render_learning_plan(plan):
     for r in getattr(plan, "recommended_resources", []):
         st.write(f"- {r}")
 
-    
+# ===============================
+# Main App
+# ===============================
+
 def main():
     st.set_page_config(page_title=APP_TITLE, layout="wide")
     st.title(APP_TITLE)
@@ -121,6 +121,7 @@ def main():
 
     ensure_data_folders()
 
+    # Session State Initialization
     st.session_state.setdefault("screening", None)
     st.session_state.setdefault("questions", None)
     st.session_state.setdefault("selected_candidate_id", None)
@@ -131,12 +132,15 @@ def main():
 
     left, right = st.columns([1, 1])
 
+    # ===============================
+    # LEFT PANEL
+    # ===============================
     with left:
         st.header("1) Upload Resumes")
 
         resume_files = st.file_uploader(
             "Upload Resumes (txt/docx/doc/pdf) — multiple files allowed",
-            type=["txt","docx","doc","pdf"],
+            type=["txt", "docx", "doc", "pdf"],
             accept_multiple_files=True
         )
 
@@ -146,101 +150,80 @@ def main():
                 safe_name = rf.name.replace(" ", "_")
                 save_uploaded_file(rf, os.path.join(RESUMES_DIR, safe_name))
 
-            try:
-                ingest_all(JD_PATH, RESUMES_DIR)
-                st.success("Resumes uploaded and JD + resumes ingested automatically.")
-            except Exception as e:
-                st.exception(e)
+            ingest_all(JD_PATH, RESUMES_DIR)
+            st.success("Resumes uploaded and ingested successfully.")
 
         st.divider()
 
         st.header("2) Run Screening + Generate Questions")
+
         jd_query = st.text_input(
             "Query used for retrieval + reasoning",
             value="Find best candidate fit for this job and identify gaps."
         )
 
         if st.button("Run Screening", type="primary", use_container_width=True):
-            try:
-                candidate_ids = list_candidate_ids()
-                if not candidate_ids:
-                    st.error("No resumes found.")
-                else:
-                    app = build_recruitment_graph()
+            candidate_ids = list_candidate_ids()
+            if not candidate_ids:
+                st.error("No resumes found.")
+            else:
+                app = build_recruitment_graph()
 
-                    state = {
-                        "jd_query": jd_query,
-                        "candidate_ids": candidate_ids,
-                        "screening": None,
-                        "selected_candidate_id": None,
-                        "questions": None,
-                        "answers": {},
-                        "evaluation": None,
-                        "learning_plan": None,
-                    }
+                state = {
+                    "jd_query": jd_query,
+                    "candidate_ids": candidate_ids,
+                    "screening": None,
+                    "selected_candidate_id": None,
+                    "questions": None,
+                    "answers": {},
+                    "evaluation": None,
+                    "learning_plan": None,
+                }
 
-                    partial = app.invoke(state)
+                partial = app.invoke(state)
 
-                    st.session_state.screening = partial["screening"]
-                    st.session_state.selected_candidate_id = partial["selected_candidate_id"]
-                    st.session_state.questions = partial["questions"]
-                    st.session_state.answers = {}
-                    st.session_state.evaluation = None
-                    st.session_state.learning_plan = None
-                    st.session_state.final_json = None
+                st.session_state.screening = partial["screening"]
+                st.session_state.selected_candidate_id = partial["selected_candidate_id"]
+                st.session_state.questions = partial["questions"]
+                st.session_state.answers = {}
+                st.session_state.evaluation = None
+                st.session_state.learning_plan = None
+                st.session_state.final_json = None
 
-                    st.success("Screening + questions generated. See results on the right.")
-            except Exception as e:
-                st.exception(e)
+                st.success("Screening and questions generated.")
 
+    # ===============================
+    # RIGHT PANEL
+    # ===============================
     with right:
         st.header("Results")
 
         if st.session_state.screening is None:
-            st.info("Run screening to see ranked candidates and interview questions.")
+            st.info("Run screening to see results.")
             return
 
         st.subheader("Ranked Candidates (Agent 1)")
         for c in st.session_state.screening.ranked_candidates:
             render_candidate_card(c)
 
-        all_ids = [c.candidate_id for c in st.session_state.screening.ranked_candidates]
-        if not all_ids:
-            st.warning("No candidates found.")
-            return
-
-        st.subheader("Select Candidate")
-        selected = st.selectbox(
-            "Candidate ID",
-            options=all_ids,
-            index=all_ids.index(st.session_state.selected_candidate_id) if st.session_state.selected_candidate_id in all_ids else 0
-        )
-        st.session_state.selected_candidate_id = selected
-
-        st.divider()
-
         st.subheader("Interview Q&A (Agent 2)")
+
         questions_obj = st.session_state.questions
 
-        if questions_obj is None or not questions_obj.questions:
-            st.warning("No questions generated yet.")
-            return
-
-        # =====================================================
-        # ✅ FIX: Use st.form to prevent rerun on every keystroke
-        # =====================================================
         with st.form("interview_form"):
             answers = {}
-            for i, q in enumerate(questions_obj.questions, 1):
+            for idx, q in enumerate(questions_obj.questions):
                 st.markdown(f"""
-**Q{i}. {q.question}**
+**Q{idx + 1}. {q.question}**
 *Skill:* {q.skill_tested}
 """)
-                answers[q.question] = st.text_area(
-                    label=f"Answer {i}",
-                    value=st.session_state.answers.get(q.question, ""),
+
+                answers[idx] = st.text_area(
+                    label=f"Answer {idx + 1}",
+                    value=st.session_state.answers.get(idx, ""),
                     height=120
                 )
+
                 with st.expander("Expected Answer Outline"):
                     st.write("\n".join([f"- {p}" for p in q.expected_answer_outline]))
 
@@ -250,59 +233,55 @@ def main():
                 st.session_state.answers = answers
                 st.success("Answers saved. Click 'Evaluate + Learning Plan'.")
 
-        col1, col2 = st.columns([1, 1])
+        if st.button("Evaluate + Learning Plan", type="primary", use_container_width=True):
+            app = build_recruitment_graph()
 
-        with col1:
-            if st.button("Evaluate + Learning Plan", type="primary", use_container_width=True):
-                try:
-                    app = build_recruitment_graph()
+            state = {
+                "jd_query": jd_query,
+                "candidate_ids": list_candidate_ids(),
+                "screening": st.session_state.screening,
+                "selected_candidate_id": st.session_state.selected_candidate_id,
+                "questions": st.session_state.questions,
+                "answers": st.session_state.answers,  # ✅ index-based
+                "evaluation": None,
+                "learning_plan": None,
+            }
 
-                    state = {
-                        "jd_query": jd_query,
-                        "candidate_ids": list_candidate_ids(),
-                        "screening": st.session_state.screening,
-                        "selected_candidate_id": st.session_state.selected_candidate_id,
-                        "questions": st.session_state.questions,
-                        "answers": st.session_state.answers,
-                        "evaluation": None,
-                        "learning_plan": None,
-                    }
+            final = app.invoke(state)
 
-                    final = app.invoke(state)
+            st.session_state.evaluation = final["evaluation"]
+            st.session_state.learning_plan = final["learning_plan"]
 
-                    st.session_state.evaluation = final["evaluation"]
-                    st.session_state.learning_plan = final["learning_plan"]
+            st.session_state.final_json = {
+                "screening": st.session_state.screening.model_dump(),
+                "questions": st.session_state.questions.model_dump(),
+                "evaluation": st.session_state.evaluation.model_dump(),
+                "learning_plan": st.session_state.learning_plan.model_dump(),
+            }
 
-                    st.session_state.final_json = {
-                        "screening": st.session_state.screening.model_dump(),
-                        "questions": st.session_state.questions.model_dump(),
-                        "evaluation": st.session_state.evaluation.model_dump(),
-                        "learning_plan": st.session_state.learning_plan.model_dump(),
-                    }
+            with open(FINAL_OUTPUT_PATH, "w", encoding="utf-8") as f:
+                json.dump(st.session_state.final_json, f, indent=2)
 
-                    with open(FINAL_OUTPUT_PATH, "w", encoding="utf-8") as f:
-                        json.dump(st.session_state.final_json, f, indent=2)
+            st.success("Evaluation and learning plan generated.")
 
-                    st.success("Evaluation + learning plan ready below.")
-                except Exception as e:
-                    st.exception(e)
-
-        with col2:
-            if st.session_state.final_json is not None:
-                st.download_button(
-                    "Download JSON report",
-                    data=json.dumps(st.session_state.final_json, indent=2),
-                    file_name="final_output.json",
-                    mime="application/json",
-                    use_container_width=True
-                )
-
-        if st.session_state.evaluation is not None:
+        if st.session_state.evaluation:
             render_evaluation(st.session_state.evaluation)
 
-        if st.session_state.learning_plan is not None:
+        if st.session_state.learning_plan:
             render_learning_plan(st.session_state.learning_plan)
 
+        if st.session_state.final_json:
+            st.download_button(
+                "Download JSON Report",
+                data=json.dumps(st.session_state.final_json, indent=2),
+                file_name="final_output.json",
+                mime="application/json",
+                use_container_width=True
+            )
+
+# ===============================
+# App Entry Point
+# ===============================
 
 if __name__ == "__main__":
     main()
