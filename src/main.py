@@ -68,9 +68,9 @@ def main():
     # 5) Collect answers from user (simulating candidate answers)
     print("\nNow enter candidate answers (press Enter after each answer).\n")
     answers = {}
-    for q in questions.questions:
+    for idx, q in enumerate(questions.questions):
         ans = input(f"Answer for: {q.question}\n> ")
-        answers[q.question] = ans
+        answers[idx] = ans
 
     # 6) Run evaluation + learning plan
     final = app.invoke({
